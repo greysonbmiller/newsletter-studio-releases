@@ -1,0 +1,91 @@
+# End-to-end test of the Newsletter Studio installer and in-app updater on a fresh Windows runner.
+#
+# One job, because a runner keeps nothing between jobs: install FROM (with LibreOffice), run one real
+# LibreOffice job, then wait (polling GitHub) while the orchestrator publishes TO, update to it,
+# then wait for the deliberately broken BROKEN and check the automatic rollback. Each step below is
+# visible in `gh run view --json jobs`, so the orchestrator publishes BROKEN only once the step
+# "Update to TO" has succeeded (publishing it earlier would make 0.9.0 jump straight to BROKEN).
+# Logic lives in e2e/e2e.ps1; e2e/December 2026 Newsletter.odg is an example issue with no client data.
+name: e2e installer and updater
+
+on:
+  workflow_dispatch:
+    inputs:
+      from_version:
+        description: Version installed first (its release must carry the installer)
+        default: "0.9.0"
+        required: true
+      to_version:
+        description: Good update the orchestrator publishes during the run
+        default: "0.9.1"
+        required: true
+      broken_version:
+        description: Deliberately broken update published after the update step succeeded
+        default: "0.9.2"
+        required: true
+      wait_minutes:
+        description: How long each wait for a release may last
+        default: "30"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e  # two runs would race over the same "latest" release
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      FROM_VERSION: ${{ inputs.from_version }}
+      TO_VERSION: ${{ inputs.to_version }}
+      BROKEN_VERSION: ${{ inputs.broken_version }}
+      WAIT_MINUTES: ${{ inputs.wait_minutes }}
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: powershell  # Windows PowerShell 5.1, as on the operator's PC and in the stub launcher
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Preflight
+        run: '& .\e2e\e2e.ps1 -Step preflight'
+
+      - name: Install FROM silently (with LibreOffice)
+        timeout-minutes: 30
+        run: '& .\e2e\e2e.ps1 -Step install'
+
+      - name: Plant operator data
+        run: '& .\e2e\e2e.ps1 -Step plant'
+
+      - name: Start the app through the stub
+        run: '& .\e2e\e2e.ps1 -Step start'
+
+      - name: One real LibreOffice job (check an issue)
+        timeout-minutes: 15
+        run: '& .\e2e\e2e.ps1 -Step office-check'
+
+      - name: Fingerprint the data
+        run: '& .\e2e\e2e.ps1 -Step snapshot'
+
+      - name: Update to TO
+        timeout-minutes: 50
+        run: '& .\e2e\e2e.ps1 -Step update'
+
+      - name: Broken update rolls back
+        timeout-minutes: 55
+        run: '& .\e2e\e2e.ps1 -Step rollback'
+
+      - name: Collect logs
+        if: always()
+        run: '& .\e2e\e2e.ps1 -Step collect'
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-logs
+          path: ${{ runner.temp }}\e2e\artifacts
+          if-no-files-found: warn
