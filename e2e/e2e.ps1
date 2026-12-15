@@ -1,4 +1,4 @@
-<#
+﻿<#
   End-to-end test of the Newsletter Studio installer and in-app updater on a fresh Windows runner.
   Run by .github/workflows/e2e.yml, one -Step per workflow step, in this order:
 
@@ -215,9 +215,13 @@ switch ($Step) {
     Assert (Test-Path -LiteralPath $AppPython) 'the bundled Python is installed'
     $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Newsletter Studio.lnk'
     Assert (Test-Path -LiteralPath $desktop) 'the desktop shortcut exists'
-    Assert ([bool](Select-String -LiteralPath $InstallLog -Pattern 'msiexec finished with code (0|3010)\b' -Quiet)) 'the installer ran msiexec and it succeeded'
-    Assert ((Test-Path -LiteralPath (Join-Path $LoProgram 'soffice.exe')) -and (Test-Path -LiteralPath (Join-Path $LoProgram 'python.exe'))) 'LibreOffice (soffice.exe and its python.exe) is installed'
-    Write-Host "LibreOffice version: $((Get-Item -LiteralPath (Join-Path $LoProgram 'soffice.exe')).VersionInfo.ProductVersion)"
+    # No admin: the installer unpacks a private LibreOffice into <install>\libreoffice and writes READY last.
+    $Private = Join-Path $env:LOCALAPPDATA 'Programs\Newsletter Studio\libreoffice'
+    Assert ([bool](Select-String -LiteralPath $InstallLog -Pattern 'tar finished with code 0' -Quiet)) 'the installer unpacked the private LibreOffice'
+    Assert ((Test-Path -LiteralPath (Join-Path $Private 'program\soffice.exe')) -and (Test-Path -LiteralPath (Join-Path $Private 'program\python.exe'))) 'the private LibreOffice (soffice.exe and its python.exe) is in place'
+    Assert ((Get-Content -LiteralPath (Join-Path $Private 'READY') -Raw).Trim().Length -eq 64) 'the private LibreOffice carries its READY mark'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $LoProgram 'soffice.exe'))) 'nothing was installed system-wide (no admin step)'
+    Write-Host "LibreOffice version: $((Get-Item -LiteralPath (Join-Path $Private 'program\soffice.exe')).VersionInfo.ProductVersion)"
   }
 
   'plant' {
